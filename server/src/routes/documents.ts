@@ -7,6 +7,7 @@ import {
   listDocuments,
   renameDocument,
 } from "../services/documentService.js";
+import { requireAuth } from "../middleware/auth.js";
 import {
   MAX_PDF_SIZE_BYTES,
   MAX_UPLOAD_FILES,
@@ -46,7 +47,7 @@ function buildUtf8ContentDisposition(fileName: string): string {
   return `inline; filename="${fallback || "document.pdf"}"; filename*=UTF-8''${encoded}`;
 }
 
-router.post("/", upload.array("files", MAX_UPLOAD_FILES), (req, res) => {
+router.post("/", requireAuth, upload.array("files", MAX_UPLOAD_FILES), (req, res) => {
   const files = ((req.files as Express.Multer.File[]) ?? []).map((file) => ({
     ...file,
     originalname: normalizeUploadedFileName(file.originalname),
@@ -72,13 +73,13 @@ router.post("/", upload.array("files", MAX_UPLOAD_FILES), (req, res) => {
   res.status(201).json({ documents: created });
 });
 
-router.get("/", (req, res) => {
+router.get("/", requireAuth, (req, res) => {
   const requestedDevice = typeof req.query.deviceId === "string" ? req.query.deviceId : "device1";
   const documents = listDocuments(requestedDevice);
   res.json({ documents });
 });
 
-router.patch("/:id", (req, res) => {
+router.patch("/:id", requireAuth, (req, res) => {
   const parsed = renameSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid payload" });
@@ -107,4 +108,3 @@ router.get("/:id/file", (req, res) => {
 });
 
 export default router;
-

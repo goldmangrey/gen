@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ensureDevice, listRegisteredDevices, syncIn, syncOutForDevice } from "../services/documentService.js";
 import { getBaseUrl } from "../utils/date.js";
 import { USER_IDS } from "../types/common.js";
+import { requireAuth } from "../middleware/auth.js";
 
 const router = express.Router();
 
@@ -35,7 +36,7 @@ router.post("/register", (req, res) => {
   res.json({ ok: true });
 });
 
-router.get("/", (_req, res) => {
+router.get("/", requireAuth, (_req, res) => {
   const devices = listRegisteredDevices();
   res.json({ devices });
 });

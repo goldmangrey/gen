@@ -293,12 +293,14 @@ export function syncOutForDevice(deviceId: string, baseUrl: string) {
     }
   });
 
-  return syncOutItems.map((item) => ({
+  const response = syncOutItems.map((item) => ({
     documentId: item.documentId,
     displayName: item.displayName,
     fileUrl: `${baseUrl}/api/documents/${item.documentId}/file`,
     isNew: item.isNew,
   }));
+  db.prepare("UPDATE devices SET lastSyncAt = ? WHERE id = ?").run(now, deviceId);
+  return response;
 }
 
 function recalcDeviceStatus(documentId: string, deviceId: string, now: string): void {
@@ -314,13 +316,16 @@ function recalcDeviceStatus(documentId: string, deviceId: string, now: string): 
     }>;
 
   const statusByUser = new Map(rows.map((row) => [row.userId, row]));
-  let totalProgress = 0;
+  let maxProgress = 0;
   let hasAcknowledgedUser = false;
   let maxAckDate: string | null = null;
 
   for (const userId of USER_IDS) {
     const row = statusByUser.get(userId);
-    totalProgress += row?.progress ?? 0;
+    const progress = row?.progress ?? 0;
+    if (progress > maxProgress) {
+      maxProgress = progress;
+    }
     const acknowledged = Boolean(row?.isAcknowledged ?? 0);
     hasAcknowledgedUser = hasAcknowledgedUser || acknowledged;
     if (acknowledged && row?.ackDate && (!maxAckDate || row.ackDate > maxAckDate)) {
@@ -328,7 +333,7 @@ function recalcDeviceStatus(documentId: string, deviceId: string, now: string): 
     }
   }
 
-  const progress = Math.round(totalProgress / USER_IDS.length);
+  const progress = maxProgress;
   const ackDate = hasAcknowledgedUser ? maxAckDate ?? now : null;
 
   db.prepare(
@@ -358,11 +363,6 @@ export function syncIn(deviceId: string, items: SyncInPayloadItem[]) {
   const now = toIsoNow();
 
   const docExistsStmt = db.prepare("SELECT id FROM documents WHERE id = ?");
-  const getDeviceStatusStmt = db.prepare(
-    `SELECT isArchivedForDevice
-     FROM document_device_status
-     WHERE documentId = ? AND deviceId = ?`,
-  );
   const upsertUserStmt = db.prepare(
     `
     INSERT INTO document_user_status (documentId, deviceId, userId, progress, isAcknowledged, ackDate, updatedAt)
@@ -383,14 +383,6 @@ export function syncIn(deviceId: string, items: SyncInPayloadItem[]) {
       const exists = docExistsStmt.get(item.documentId) as { id: string } | undefined;
       if (!exists) {
         console.warn(`[sync-in] skip unknown document: ${item.documentId}`);
-        continue;
-      }
-
-      const deviceStatus = getDeviceStatusStmt.get(item.documentId, deviceId) as
-        | { isArchivedForDevice: number }
-        | undefined;
-      if (deviceStatus?.isArchivedForDevice === 1) {
-        console.warn(`[sync-in] skip archived document for device ${deviceId}: ${item.documentId}`);
         continue;
       }
 
@@ -423,6 +415,8 @@ export function syncIn(deviceId: string, items: SyncInPayloadItem[]) {
     )
     .all(deviceId) as Array<{ documentId: string }>;
   const toDelete = toDeleteRows.map((row) => row.documentId);
+
+  db.prepare("UPDATE devices SET lastSyncAt = ? WHERE id = ?").run(now, deviceId);
 
   return {
     success: true,

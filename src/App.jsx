@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import "./App.css";
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000";
+import { apiRequest } from "./api/client.js";
+import { useAuth } from "./auth/AuthContext.jsx";
+import ChangePasswordModal from "./components/ChangePasswordModal.jsx";
 const MAX_PDF_SIZE_BYTES = 30 * 1024 * 1024;
 const USER_IDS = ["user1", "user2", "user3"];
 
@@ -9,21 +10,6 @@ const DATE_FORMATTER = new Intl.DateTimeFormat("ru-RU", {
   dateStyle: "short",
   timeStyle: "short",
 });
-
-async function apiRequest(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${path}`, options);
-  if (!response.ok) {
-    let message = "Request failed";
-    try {
-      const data = await response.json();
-      message = data.error ?? message;
-    } catch {
-      // ignore non-json errors
-    }
-    throw new Error(message);
-  }
-  return response.json();
-}
 
 function getUserStatusClass(status) {
   if (status.isAcknowledged) return "dot dot-ack";
@@ -59,6 +45,7 @@ function sortDocuments(documents, sortMode) {
 }
 
 function App() {
+  const { user, setUser } = useAuth();
   const [deviceId, setDeviceId] = useState("");
   const [isDeviceLoading, setIsDeviceLoading] = useState(true);
   const [documents, setDocuments] = useState([]);
@@ -74,6 +61,8 @@ function App() {
   const [dragOver, setDragOver] = useState(false);
   const [editingDocId, setEditingDocId] = useState(null);
   const [editingName, setEditingName] = useState("");
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [passwordSuccess, setPasswordSuccess] = useState("");
 
   const sortedDocuments = useMemo(() => sortDocuments(documents, sortMode), [documents, sortMode]);
 
@@ -81,9 +70,14 @@ function App() {
     setIsDeviceLoading(true);
     try {
       const data = await apiRequest("/api/devices");
-      const ids = (data.devices ?? [])
-        .map((device) => (typeof device?.id === "string" ? device.id.trim() : ""))
-        .filter(Boolean);
+      const nextDevices = (data.devices ?? [])
+        .map((device) => ({
+          id: typeof device?.id === "string" ? device.id.trim() : "",
+          name: typeof device?.name === "string" ? device.name.trim() : "",
+          lastSyncAt: device?.lastSyncAt ?? null,
+        }))
+        .filter((device) => device.id);
+      const ids = nextDevices.map((device) => device.id);
 
       if (!ids.length) {
         setDeviceId("");
@@ -205,15 +199,48 @@ function App() {
     }
   }
 
+  async function handleLogout() {
+    try {
+      await apiRequest("/api/auth/logout", { method: "POST" });
+    } finally {
+      setUser(null);
+    }
+  }
+
   return (
     <div className="page">
       <header className="topbar">
         <div>
           <p className="kicker">Offline PDF System</p>
           <h1>Управление документами</h1>
+          {user && <p className="muted">Вы вошли как {user.username}</p>}
         </div>
 
         <div className="sync-panel">
+          <button
+            className="ghost icon-btn"
+            onClick={() => {
+              setPasswordSuccess("");
+              setIsPasswordModalOpen(true);
+            }}
+            aria-label="Сменить пароль"
+            title="Сменить пароль"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 1 1 6 0v3H9zm3 3a2 2 0 0 1 1 3.732V18a1 1 0 1 1-2 0v-1.268A2 2 0 0 1 12 13z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+          <button className="ghost icon-btn" onClick={handleLogout} aria-label="Выйти" title="Выйти">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M10 3h6a2 2 0 0 1 2 2v4h-2V5h-6V3zm0 6h6v6h-6v-2h4v-2h-4V9zm-2 1-3 3 3 3v-2h6v-2H8v-2zM4 5a2 2 0 0 1 2-2h2v2H6v14h2v2H6a2 2 0 0 1-2-2V5z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
           <button
             onClick={() => void triggerSyncNow()}
             disabled={isSyncSubmitting || isDeviceLoading || !deviceId.trim()}
@@ -266,6 +293,22 @@ function App() {
           {uploading ? "Загрузка..." : "Загрузить PDF"}
         </label>
       </section>
+
+      {passwordSuccess && (
+        <section className="status-card">
+          <strong>{passwordSuccess}</strong>
+        </section>
+      )}
+
+      {isPasswordModalOpen && (
+        <ChangePasswordModal
+          onClose={() => setIsPasswordModalOpen(false)}
+          onSuccess={() => {
+            setIsPasswordModalOpen(false);
+            setPasswordSuccess("Пароль успешно изменен.");
+          }}
+        />
+      )}
 
       <section className="table-wrap">
         <div className="table-toolbar">
